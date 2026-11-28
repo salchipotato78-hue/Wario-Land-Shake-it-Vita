@@ -9,7 +9,7 @@
 # Sale como artifact "wario-translated": el código C++ generado (functions/, shards, metadatos).
 # Todavía no compila nada para Vita; solo prueba que el traductor corre de punta a punta.
 
-name: Translate (phase 0)
+name: Wario Vita - fases 0 y 1
 
 on:
   push:
@@ -88,4 +88,31 @@ jobs:
         with:
           name: wario-translated
           path: generated/
+          retention-days: 7
+
+  # Fase 1: el código traducido compila para ARMv7 (PS Vita)? Solo sintaxis, sin enlazar ni gráficos.
+  vita-syntax:
+    needs: translate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    container: vitasdk/vitasdk:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wario-translated
+          path: generated
+
+      - name: Toolchain
+        run: arm-vita-eabi-g++ --version
+
+      - name: Syntax-check the translated code for ARMv7
+        run: bash tools/vita/check_translated.sh "$GITHUB_WORKSPACE/generated"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vita-syntax-logs
+          path: build/vita-syntax/
           retention-days: 7
