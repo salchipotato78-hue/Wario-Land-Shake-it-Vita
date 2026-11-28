@@ -81,7 +81,7 @@ jobs:
 
       - name: Summary
         run: |
-          echo "Funciones generadas: $(find generated/functions -type f | wc -l)"
+          echo "Funciones traducidas: $(python3 -c 'import json;print(len(json.load(open("generated/base_translation_output.json"))["functions"]))')"
           du -sh generated
 
       - uses: actions/upload-artifact@v4

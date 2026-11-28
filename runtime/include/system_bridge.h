@@ -16,7 +16,9 @@
 // only sigsetjmp/siglongjmp save and restore the process signal mask, which is what keeps SIGSEGV
 // from staying blocked (and a second fault during the same ctor loop from escalating instead of
 // trapping) after the first recovered fault.
-#if defined(_WIN32)
+// PS Vita (newlib) no tiene sigjmp_buf: ahi se usa setjmp. Pendiente de fase 2: la recuperacion de
+// SIGSEGV de runtime/src/main.cpp (siglongjmp) necesita otro mecanismo en Vita.
+#if defined(_WIN32) || defined(__vita__)
 using MkwJmpBuf = jmp_buf;
 #define MKW_SETJMP(buf) setjmp(buf)
 #else
