@@ -36,6 +36,11 @@ inline constexpr uintptr_t kFixedFlatGuestBase = 0x0000'0080'0000'0000ull;
 // probing to sit far below where the PIE image, heap, shared libraries and
 // stack actually land (all clustered above ~340 GiB on a 39-bit/512 GiB system).
 inline constexpr uintptr_t kFixedFlatGuestBase = 0x0000'0010'0000'0000ull;
+#elif defined(__arm__)
+// PS Vita (ARMv7, 32 bits). Una reserva plana de 4 GiB no cabe en el espacio de direcciones de 32 bits.
+// Esta base es solo un marcador para la fase 1 (compilar). La fase 2 debe usar el camino con
+// comprobaciones (Memory::*) en lugar del acceso plano en este objetivo.
+inline constexpr uintptr_t kFixedFlatGuestBase = static_cast<uintptr_t>(0x4000'0000u);
 #else
 #error "guest_flat_memory.h has no fixed flat guest base chosen for this architecture"
 #endif

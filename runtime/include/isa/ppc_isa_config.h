@@ -6,7 +6,7 @@
 #define MKW_RESTRICT __restrict
 #if defined(__x86_64__)
 #include <immintrin.h>
-#elif defined(__aarch64__)
+#elif defined(__aarch64__) || defined(__ARM_NEON)
 #include <arm_neon.h>
 #else
 #error "ppc_isa_config.h has no SIMD intrinsics header for this architecture"

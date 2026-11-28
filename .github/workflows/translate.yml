@@ -104,6 +104,11 @@ jobs:
           name: wario-translated
           path: generated
 
+      - name: Clang (el código traducido usa extensiones de Clang)
+        run: |
+          command -v clang++ || { apt-get update -qq && apt-get install -y -qq clang; }
+          clang++ --version
+
       - name: Toolchain
         run: arm-vita-eabi-g++ --version
 
