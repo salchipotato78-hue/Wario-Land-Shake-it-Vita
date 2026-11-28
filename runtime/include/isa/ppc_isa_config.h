@@ -12,6 +12,11 @@
 #error "ppc_isa_config.h has no SIMD intrinsics header for this architecture"
 #endif
 
+// Host con NEON: AArch64 o ARMv7 con NEON (PS Vita). Las rutas de intrinsecos NEON usan esta macro.
+#if defined(__aarch64__) || defined(__ARM_NEON)
+#define MKW_NEON_HOST 1
+#endif
+
 inline constexpr bool MkwStateFreeAbiEnabled(uint32_t) noexcept
 {
     return true;
