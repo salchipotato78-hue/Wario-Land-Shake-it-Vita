@@ -1,0 +1,91 @@
+# Fase 0 del port a PS Vita: traducir main.dol de Wario Land: Shake It! (US, RWLE01) en GitHub Actions.
+#
+# El juego NO está en este repositorio. Hay que dar tu main.dol de una de estas formas, en este orden:
+#   1. Secreto de repositorio WARIO_DATA_URL: enlace de descarga directa a main.dol, o a un zip que contenga
+#      sys/main.dol. Los enlaces de Dropbox sirven (dl=0 se cambia a dl=1).
+#   2. Si no hay secreto: un release llamado "game-data" en este repo con main.dol adjunto.
+# El checksum de main.dol se verifica antes de traducir.
+#
+# Sale como artifact "wario-translated": el código C++ generado (functions/, shards, metadatos).
+# Todavía no compila nada para Vita; solo prueba que el traductor corre de punta a punta.
+
+name: Translate (phase 0)
+
+on:
+  push:
+    branches: [vita-port-phase0]
+  workflow_dispatch:
+
+jobs:
+  translate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Get main.dol
+        env:
+          WARIO_DATA_URL: ${{ secrets.WARIO_DATA_URL }}
+        run: |
+          set -e
+          mkdir -p game
+          if [ -n "$WARIO_DATA_URL" ]; then
+            URL="${WARIO_DATA_URL/dl=0/dl=1}"
+            curl -fL --retry 3 -o /tmp/download.bin "$URL" \
+              || { echo "::error::No pude descargar WARIO_DATA_URL. Revisa que sea un enlace de descarga directa."; exit 1; }
+            if unzip -tq /tmp/download.bin > /dev/null 2>&1; then
+              rm -rf /tmp/gamedata && mkdir -p /tmp/gamedata
+              unzip -q /tmp/download.bin -d /tmp/gamedata
+              DOL=$(find /tmp/gamedata -path '*/sys/main.dol' | head -n 1)
+              [ -n "$DOL" ] || { echo "::error::El zip no contiene sys/main.dol."; exit 1; }
+              cp "$DOL" game/main.dol
+            else
+              if head -c 15 /tmp/download.bin | grep -qi "<!doctype\|<html"; then
+                echo "::error::El enlace devolvió una página web, no el archivo. Usa un enlace de descarga directa."
+                exit 1
+              fi
+              cp /tmp/download.bin game/main.dol
+            fi
+          else
+            gh release download game-data -R "$GITHUB_REPOSITORY" -p "main.dol" -O game/main.dol \
+              || { echo "::error::Falta el secreto WARIO_DATA_URL y no hay release 'game-data' con main.dol."; exit 1; }
+          fi
+          echo "053be60dde84c8042f45ed2f4ba80c17efb2d20fedf95a414c2c7e37d336912a  game/main.dol" | sha256sum -c - \
+            || { echo "::error::main.dol no coincide con el checksum de RWLE01 rev. 0."; exit 1; }
+
+      - name: Build the translator
+        run: dotnet build fw/translator/src/Translator.Cli/Translator.Cli.csproj -c Release
+
+      - name: Translate the game
+        run: |
+          TR="dotnet fw/translator/src/Translator.Cli/bin/Release/net8.0/Translator.Cli.dll"
+          P=projects/wario/recomp.yml
+          mkdir -p generated
+          $TR translate-recursive 0x80006124 --project $P \
+            --outdir generated/functions \
+            --output-metadata generated/base_translation_output.json \
+            --production-source-bundle generated/base_translation_sources.bin \
+            --no-function-files --prune-stale --threads "$(nproc)"
+          $TR generate-data-init --project $P
+          $TR emit-build-shards --project $P \
+            --base-metadata generated/base_translation_output.json \
+            --base-functions-dir generated/functions \
+            --native-source-dir runtime/src \
+            --out generated/build_shards
+
+      - name: Summary
+        run: |
+          echo "Funciones generadas: $(find generated/functions -type f | wc -l)"
+          du -sh generated
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wario-translated
+          path: generated/
+          retention-days: 7
