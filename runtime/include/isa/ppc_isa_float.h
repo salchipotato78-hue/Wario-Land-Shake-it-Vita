@@ -78,6 +78,21 @@ inline void PpcSetPairedFprInline(PPC_FPR& fpr, double packed)
     fpr.d = packed;
 }
 
+// Bits de un double tal cual (para ARMv7 NEON, que no tiene vectores de doble precision).
+inline uint64_t PpcDoubleBits(double value)
+{
+    uint64_t bits;
+    std::memcpy(&bits, &value, sizeof bits);
+    return bits;
+}
+
+inline double PpcBitsToDouble(uint64_t bits)
+{
+    double value;
+    std::memcpy(&value, &bits, sizeof value);
+    return value;
+}
+
 #if defined(__x86_64__)
 using PpcPairVec = __m128;
 #elif defined(MKW_NEON_HOST)
@@ -94,7 +109,11 @@ inline PpcPairVec PpcPsToM128Inline(double value)
 #if defined(__x86_64__)
     return _mm_castpd_ps(_mm_set_sd(value));
 #elif defined(MKW_NEON_HOST)
+#if defined(__aarch64__)
     return vreinterpret_f32_f64(vdup_n_f64(value));
+#else
+    return vreinterpret_f32_u64(vdup_n_u64(PpcDoubleBits(value)));
+#endif
 #endif
 }
 
@@ -103,7 +122,11 @@ inline double PpcM128ToPsInline(PpcPairVec value)
 #if defined(__x86_64__)
     return _mm_cvtsd_f64(_mm_castps_pd(value));
 #elif defined(MKW_NEON_HOST)
+#if defined(__aarch64__)
     return vget_lane_f64(vreinterpret_f64_f32(value), 0);
+#else
+    return PpcBitsToDouble(vget_lane_u64(vreinterpret_u64_f32(value), 0));
+#endif
 #endif
 }
 
@@ -206,6 +229,7 @@ inline float PpcForceSingleValueInline(double value)
     const __m128d kept = _mm_andnot_pd(_mm_andnot_pd(signMask, flush), v);
     return static_cast<float>(_mm_cvtsd_f64(kept));
 #elif defined(MKW_NEON_HOST)
+#if defined(__aarch64__)
     const float64x1_t v = vdup_n_f64(value);
     const uint64x1_t signMask = vdup_n_u64(0x8000000000000000ULL);
     const float64x1_t magnitude = vreinterpret_f64_u64(vbic_u64(vreinterpret_u64_f64(v), signMask));
@@ -213,6 +237,15 @@ inline float PpcForceSingleValueInline(double value)
     const uint64x1_t signOnly = vand_u64(vreinterpret_u64_f64(v), signMask);
     const uint64x1_t kept = vbsl_u64(flush, signOnly, vreinterpret_u64_f64(v));
     return static_cast<float>(vget_lane_f64(vreinterpret_f64_u64(kept), 0));
+#else
+    // ARMv7 NEON: misma regla en escalar (bits de signo y comparacion con el umbral).
+    const uint64_t bits = PpcDoubleBits(value);
+    const double magnitude = PpcBitsToDouble(bits & 0x7FFFFFFFFFFFFFFFull);
+    const double kept = (magnitude < g_mkwNiFlushThreshold)
+        ? PpcBitsToDouble(bits & 0x8000000000000000ull)
+        : value;
+    return static_cast<float>(kept);
+#endif
 #endif
 }
 
@@ -600,16 +633,41 @@ inline double PPC_PsMulNoNiInline(double lhs, double rhs)
 // PpcNegateNonNanLanesInline. NI flushing is handled by MXCSR (see
 // MkwApplyHostNiMode), so the NI and NoNi entry points are identical here.
 
-// Fused multiply-add/subtract on a pair. NEON's vfma_f32(acc, a, b) = acc + a*b has an
+// Fused multiply-add/subtract on a pair. NEON's MKW_VFMA_F32(acc, a, b) = acc + a*b has an
 // accumulator-first operand order, unlike x86's _mm_fmadd_ps(a, b, c) = a*b + c - msub is
 // therefore an fma against a negated accumulator. That vneg would flip a sole-NaN subtractor's
 // sign, which x86's vfmsub does not do, so the NaN resolver receives the original subtractor.
+// ARMv7 NEON (Cortex-A9) no tiene FMA fusionado en vector ni division vectorial. Se hace por carril
+// con fmaf (un solo redondeo, como el fmadd de PPC) y division escalar.
+#if defined(__aarch64__)
+#define MKW_VFMA_F32(acc, a, b) vfma_f32((acc), (a), (b))
+#define MKW_VDIV_F32(a, b) vdiv_f32((a), (b))
+#elif defined(MKW_NEON_HOST)
+inline float32x2_t MkwLaneFmaF32(float32x2_t acc, float32x2_t a, float32x2_t b)
+{
+    float32x2_t r = acc;
+    r = vset_lane_f32(fmaf(vget_lane_f32(a, 0), vget_lane_f32(b, 0), vget_lane_f32(acc, 0)), r, 0);
+    r = vset_lane_f32(fmaf(vget_lane_f32(a, 1), vget_lane_f32(b, 1), vget_lane_f32(acc, 1)), r, 1);
+    return r;
+}
+
+inline float32x2_t MkwLaneDivF32(float32x2_t a, float32x2_t b)
+{
+    float32x2_t r = a;
+    r = vset_lane_f32(vget_lane_f32(a, 0) / vget_lane_f32(b, 0), r, 0);
+    r = vset_lane_f32(vget_lane_f32(a, 1) / vget_lane_f32(b, 1), r, 1);
+    return r;
+}
+#define MKW_VFMA_F32(acc, a, b) MkwLaneFmaF32((acc), (a), (b))
+#define MKW_VDIV_F32(a, b) MkwLaneDivF32((a), (b))
+#endif
+
 inline PpcPairVec PpcFmaddPairInline(PpcPairVec multiplicand, PpcPairVec multiplier, PpcPairVec addend)
 {
 #if defined(__x86_64__)
     return _mm_fmadd_ps(multiplicand, multiplier, addend);
 #elif defined(MKW_NEON_HOST)
-    const PpcPairVec result = vfma_f32(addend, multiplicand, multiplier);
+    const PpcPairVec result = MKW_VFMA_F32(addend, multiplicand, multiplier);
     if (PpcPairNanLaneBitsInline(result) != 0) [[unlikely]]
         return PpcResolveNanLanes3Inline(result, multiplicand, multiplier, addend);
     return result;
@@ -621,7 +679,7 @@ inline PpcPairVec PpcFmsubPairInline(PpcPairVec multiplicand, PpcPairVec multipl
 #if defined(__x86_64__)
     return _mm_fmsub_ps(multiplicand, multiplier, subtractor);
 #elif defined(MKW_NEON_HOST)
-    const PpcPairVec result = vfma_f32(vneg_f32(subtractor), multiplicand, multiplier);
+    const PpcPairVec result = MKW_VFMA_F32(vneg_f32(subtractor), multiplicand, multiplier);
     if (PpcPairNanLaneBitsInline(result) != 0) [[unlikely]]
         return PpcResolveNanLanes3Inline(result, multiplicand, multiplier, subtractor);
     return result;
@@ -796,7 +854,7 @@ inline PpcPairVec PpcDivPairInline(PpcPairVec lhs, PpcPairVec rhs)
 #if defined(__x86_64__)
     return _mm_div_ps(lhs, rhs);
 #elif defined(MKW_NEON_HOST)
-    const PpcPairVec result = vdiv_f32(lhs, rhs);
+    const PpcPairVec result = MKW_VDIV_F32(lhs, rhs);
     if (PpcPairNanLaneBitsInline(result) != 0) [[unlikely]]
         return PpcResolveNanLanesInline(result, lhs, rhs);
     return result;
