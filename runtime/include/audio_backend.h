@@ -5,7 +5,9 @@
 #include <mutex>
 #include <vector>
 
+#if !defined(__vita__)
 #include <SDL3/SDL_audio.h>
+#endif
 
 class AudioBackend {
 public:
@@ -36,8 +38,10 @@ private:
     void ApplyGainLocked();
 
     mutable std::mutex m_mutex;
+#if !defined(__vita__)
     SDL_AudioStream* m_stream = nullptr;
     SDL_AudioSpec m_spec{};
+#endif
     uint32_t m_sampleRate = 0;
     uint32_t m_channels = 0;
     bool m_initialized = false;
